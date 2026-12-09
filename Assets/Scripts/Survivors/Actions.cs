@@ -297,3 +297,81 @@ public class PickUpAction : UtilityAction
         return true;
     }
 }
+
+/// Chops trees for wood while the camp still needs it and he has a free hand.
+public class GatherWoodAction : UtilityAction
+{
+    TreeNode target;
+    float timer;
+
+    public GatherWoodAction(SurvivorBrain b) : base(b) { }
+    public override string Name => "Chopping";
+
+    bool Wanted()
+    {
+        var camp = brain.NearestStockpile();
+        if (camp == null) return false;                                           // no camp, no reason to collect
+        var inv = brain.Inventory;
+        if (inv.FreeHandCount == 0) return false;                                 // hands full
+        int onTheWay = camp.Count(ItemType.Wood) + inv.CountOf(ItemDefs.Wood);
+        return onTheWay < camp.woodTarget;                                        // camp still needs wood
+    }
+
+    public override float Score() => Wanted() && brain.NearestTree() != null ? 0.3f : 0f;
+
+    public override void Enter() { target = brain.NearestTree(); timer = 0f; }
+
+    public override bool Tick(float dt)
+    {
+        if (target == null || target.Depleted) return true;
+        var inv = brain.Inventory;
+        if (inv.FreeHandCount == 0) return true;
+        if (!brain.MoveToward(target.transform.position, 0.8f)) return false;
+
+        // Bare-handed chopping is slow, and gets faster with practice.
+        float skill = brain.Knowledge.Skill(Name);
+        float chopTime = target.chopTime * Mathf.Lerp(1.3f, 0.6f, skill);
+        timer += dt;
+        if (timer < chopTime) return false;
+        timer = 0f;
+
+        if (!inv.TryAdd(ItemDefs.Wood)) return true;
+        target.TakeWood();
+        brain.Knowledge.Practice(Name);
+
+        // Keep chopping while there is wood left and a hand free.
+        return target == null || target.Depleted || inv.FreeHandCount == 0;
+    }
+}
+
+/// Carries the wood he is holding back to the camp and drops it.
+public class DepositAction : UtilityAction
+{
+    Stockpile camp;
+    float timer;
+
+    public DepositAction(SurvivorBrain b) : base(b) { }
+    public override string Name => "Hauling";
+
+    public override float Score()
+    {
+        if (brain.Inventory.CountOf(ItemDefs.Wood) == 0) return 0f;
+        return brain.NearestStockpile() != null ? 0.45f : 0f;
+    }
+
+    public override void Enter() { camp = brain.NearestStockpile(); timer = 0f; }
+
+    public override bool Tick(float dt)
+    {
+        if (camp == null) return true;
+        if (!brain.MoveToward(camp.transform.position, 1.0f)) return false;
+
+        timer += dt;
+        if (timer < 0.5f) return false;
+
+        int n = brain.Inventory.RemoveAll(ItemDefs.Wood);
+        camp.Add(ItemType.Wood, n);
+        brain.Knowledge.Practice(Name);
+        return true;
+    }
+}

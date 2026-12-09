@@ -1,4 +1,3 @@
-using System.Text;
 using UnityEngine;
 
 /// What an attack looks like right now, given what is in his hands.
@@ -11,7 +10,7 @@ public struct AttackProfile
     public float confidence;   // multiplies how willing he is to fight
 }
 
-/// Two hands and two pockets. Hand 0 = left, hand 1 = right.
+/// Two hands (one item each) and two pockets (small items stack). Hand 0 = left, hand 1 = right.
 public class SurvivorInventory : MonoBehaviour
 {
     public const int HandCount = 2;
@@ -19,6 +18,7 @@ public class SurvivorInventory : MonoBehaviour
 
     public readonly ItemDef[] hands = new ItemDef[HandCount];
     public readonly ItemDef[] pockets = new ItemDef[PocketCount];
+    public readonly int[] pocketCounts = new int[PocketCount];
 
     [Header("Testing")]
     [Tooltip("Pretends his left hand is carrying something, so you can see one-handed fighting.")]
@@ -48,20 +48,52 @@ public class SurvivorInventory : MonoBehaviour
     public bool HasWeapon => WeaponHand >= 0;
 
     int FreeHandIndex() { if (IsHandFree(1)) return 1; if (IsHandFree(0)) return 0; return -1; }
-    int FreePocketIndex() { for (int i = 0; i < PocketCount; i++) if (pockets[i] == null) return i; return -1; }
 
-    public bool CanCarry(ItemDef d) => (d.pocketable && FreePocketIndex() >= 0) || FreeHandIndex() >= 0;
+    /// A pocket that already holds this item with room to spare, otherwise an empty pocket, otherwise -1.
+    int PocketIndexFor(ItemDef d)
+    {
+        for (int i = 0; i < PocketCount; i++)
+            if (pockets[i] == d && pocketCounts[i] < d.pocketStack) return i;
+        for (int i = 0; i < PocketCount; i++)
+            if (pockets[i] == null) return i;
+        return -1;
+    }
+
+    public bool CanCarry(ItemDef d) => (d.pocketable && PocketIndexFor(d) >= 0) || FreeHandIndex() >= 0;
 
     public bool TryAdd(ItemDef d)
     {
         if (d.pocketable)
         {
-            int p = FreePocketIndex();
-            if (p >= 0) { pockets[p] = d; return true; }
+            int p = PocketIndexFor(d);
+            if (p >= 0)
+            {
+                if (pockets[p] == null) { pockets[p] = d; pocketCounts[p] = 0; }
+                pocketCounts[p]++;
+                return true;
+            }
         }
         int h = FreeHandIndex();
         if (h >= 0) { hands[h] = d; return true; }
         return false;
+    }
+
+    /// How many of this item he is carrying in total (hands and pockets).
+    public int CountOf(ItemDef d)
+    {
+        int n = 0;
+        for (int i = 0; i < HandCount; i++) if (hands[i] == d) n++;
+        for (int i = 0; i < PocketCount; i++) if (pockets[i] == d) n += pocketCounts[i];
+        return n;
+    }
+
+    /// Takes every one of this item out of his hands and pockets. Returns how many.
+    public int RemoveAll(ItemDef d)
+    {
+        int n = 0;
+        for (int i = 0; i < HandCount; i++) if (hands[i] == d) { hands[i] = null; n++; }
+        for (int i = 0; i < PocketCount; i++) if (pockets[i] == d) { n += pocketCounts[i]; pockets[i] = null; pocketCounts[i] = 0; }
+        return n;
     }
 
     public AttackProfile GetAttackProfile()
@@ -124,8 +156,6 @@ public class SurvivorInventory : MonoBehaviour
         return new AttackProfile { label = "No free hands", canFight = false, hand = -1 };
     }
 
-    static string Label(ItemDef d) => d == null ? "-" : d.name;
-
     string HandLabel(int i)
     {
         if (hands[i] != null) return hands[i].name;
@@ -135,11 +165,11 @@ public class SurvivorInventory : MonoBehaviour
         return "-";
     }
 
-    public string Summary
+    string PocketLabel(int i)
     {
-        get
-        {
-            return $"L:{HandLabel(0)}  R:{HandLabel(1)}  Pockets: {Label(pockets[0])}, {Label(pockets[1])}";
-        }
+        if (pockets[i] == null) return "-";
+        return pocketCounts[i] > 1 ? $"{pockets[i].name} x{pocketCounts[i]}" : pockets[i].name;
     }
+
+    public string Summary => $"L:{HandLabel(0)}  R:{HandLabel(1)}  Pockets: {PocketLabel(0)}, {PocketLabel(1)}";
 }

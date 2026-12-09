@@ -35,6 +35,8 @@ public class SurvivorBrain : MonoBehaviour
     public SurvivorFists Fists { get; private set; }
     public SurvivorInventory Inventory { get; private set; }
     public readonly List<WorldItem> KnownItems = new List<WorldItem>();
+    public readonly List<TreeNode> KnownTrees = new List<TreeNode>();
+    public readonly List<Stockpile> KnownStockpiles = new List<Stockpile>();
     public readonly List<ResourceNode> Known = new List<ResourceNode>();   // memory of what he has SEEN
     public float Experience => Knowledge.Experience;
     public bool IsNight => GameClock.IsNight;
@@ -64,6 +66,8 @@ public class SurvivorBrain : MonoBehaviour
             new FightAction(this),
             new FleeAction(this),
             new PickUpAction(this),
+            new GatherWoodAction(this),
+            new DepositAction(this),
         };
         Needs.Died += OnDied;
     }
@@ -151,6 +155,18 @@ public class SurvivorBrain : MonoBehaviour
             if (!KnownItems.Contains(it) &&
                 Vector2.Distance(transform.position, it.transform.position) <= visionRadius)
                 KnownItems.Add(it);
+
+        KnownTrees.RemoveAll(t => t == null || t.Depleted);
+        foreach (var t in TreeNode.All)
+            if (!KnownTrees.Contains(t) &&
+                Vector2.Distance(transform.position, t.transform.position) <= visionRadius)
+                KnownTrees.Add(t);
+
+        KnownStockpiles.RemoveAll(c => c == null);
+        foreach (var c in Stockpile.All)
+            if (!KnownStockpiles.Contains(c) &&
+                Vector2.Distance(transform.position, c.transform.position) <= visionRadius)
+                KnownStockpiles.Add(c);
     }
 
     public ResourceNode NearestKnown(ResourceType type)
@@ -179,6 +195,41 @@ public class SurvivorBrain : MonoBehaviour
         float arrive = Mathf.Clamp((dist - stopDistance) / slowRadius, 0.25f, 1f);
         desiredVelocity = to / dist * moveSpeed * speedMultiplier * arrive;
         return false;
+    }
+
+    public TreeNode NearestTree()
+    {
+        TreeNode best = null;
+        float bestDist = float.MaxValue;
+        foreach (var t in KnownTrees)
+        {
+            if (t == null || t.Depleted) continue;
+            float d = Vector2.Distance(transform.position, t.transform.position);
+            if (d < bestDist) { bestDist = d; best = t; }
+        }
+        return best;
+    }
+
+    public Stockpile NearestStockpile()
+    {
+        Stockpile best = null;
+        float bestDist = float.MaxValue;
+        foreach (var c in KnownStockpiles)
+        {
+            if (c == null) continue;
+            float d = Vector2.Distance(transform.position, c.transform.position);
+            if (d < bestDist) { bestDist = d; best = c; }
+        }
+        return best;
+    }
+
+    string CampSummary
+    {
+        get
+        {
+            var camp = NearestStockpile();
+            return camp == null ? "none seen" : $"Wood {camp.Count(ItemType.Wood)}/{camp.woodTarget}";
+        }
     }
 
     /// Can he run? Not if he is exhausted or more than one zombie is close.
@@ -219,7 +270,7 @@ public class SurvivorBrain : MonoBehaviour
     {
         float s = Mathf.Max(1f, Screen.height / 540f);
         GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
-        GUI.Label(new Rect(10, 10, 620, 280),
+        GUI.Label(new Rect(10, 10, 620, 300),
             $"Time: {GameClock.TimeString}  (x{GameClock.Scale:0})\n" +
             $"Action: {CurrentActionName}\n" +
             $"Health: {Needs.health:F0}   Hunger: {Needs.hunger:F0}\n" +
@@ -230,6 +281,7 @@ public class SurvivorBrain : MonoBehaviour
             $"Understands: {Knowledge.Summary}\n" +
             $"Hands: {Inventory.Summary}\n" +
             $"Attack: {Inventory.GetAttackProfile().label}\n" +
+            $"Camp: {CampSummary}\n" +
             $"Scores: {lastScores}");
     }
 }

@@ -37,7 +37,9 @@ public class SurvivorKnowledge : MonoBehaviour
     [Header("Saving")]
     public float autosaveSeconds = 30f;
 
-    const int ExpectedSkills = 4;   // Drinking, Eating, Resting, Exploring (Fighting is tracked separately)
+    // Everyday survival skills that count toward his overall experience. Fighting and chopping are tracked separately.
+    static readonly string[] EverydaySkills = { "Drinking", "Eating", "Resting", "Exploring" };
+    const int ExpectedSkills = 4;
 
     readonly HashSet<ResourceType> understood = new HashSet<ResourceType>();
     readonly Dictionary<string, float> skills = new Dictionary<string, float>();
@@ -130,8 +132,7 @@ public class SurvivorKnowledge : MonoBehaviour
         get
         {
             float sum = 0f;
-            foreach (var kv in skills)
-                if (kv.Key != "Fighting") sum += kv.Value;
+            foreach (var n in EverydaySkills) sum += Skill(n);
             return Mathf.Clamp01(sum / ExpectedSkills);
         }
     }
