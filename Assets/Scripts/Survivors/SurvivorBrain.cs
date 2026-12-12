@@ -68,6 +68,8 @@ public class SurvivorBrain : MonoBehaviour
             new PickUpAction(this),
             new GatherWoodAction(this),
             new DepositAction(this),
+            new BuildAction(this),
+            new ShelterAction(this),
         };
         Needs.Died += OnDied;
     }
@@ -92,6 +94,7 @@ public class SurvivorBrain : MonoBehaviour
         }
 
         desiredVelocity = Vector2.zero;   // actions ask for movement during this frame
+        Needs.sheltered = BuildSite.InsideBuiltHouse(transform.position);
         Perceive();
 
         if (Time.time >= nextThink)
@@ -270,7 +273,7 @@ public class SurvivorBrain : MonoBehaviour
     {
         float s = Mathf.Max(1f, Screen.height / 540f);
         GUI.matrix = Matrix4x4.Scale(new Vector3(s, s, 1f));
-        GUI.Label(new Rect(10, 10, 620, 300),
+        GUI.Label(new Rect(10, 10, 620, 320),
             $"Time: {GameClock.TimeString}  (x{GameClock.Scale:0})\n" +
             $"Action: {CurrentActionName}\n" +
             $"Health: {Needs.health:F0}   Hunger: {Needs.hunger:F0}\n" +
@@ -282,6 +285,7 @@ public class SurvivorBrain : MonoBehaviour
             $"Hands: {Inventory.Summary}\n" +
             $"Attack: {Inventory.GetAttackProfile().label}\n" +
             $"Camp: {CampSummary}\n" +
+            $"House: {BuildSite.StatusLine}   Indoors: {Needs.sheltered}\n" +
             $"Scores: {lastScores}");
     }
 }

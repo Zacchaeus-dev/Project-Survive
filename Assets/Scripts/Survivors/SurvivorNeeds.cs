@@ -17,6 +17,11 @@ public class SurvivorNeeds : MonoBehaviour
     public float starvingDamagePerHour = 10f;
     public float regenPerHour = 5f;
 
+    [Header("Night exposure")]
+    [Tooltip("Health lost per in-game hour while outside at night with no house. 0 = off.")]
+    public float nightExposurePerHour = 3f;
+    [NonSerialized] public bool sheltered;   // set by the brain: true while he is inside a built house
+
     /// In-game speed. Set it on the GameClock object. 1 = real time.
     public float timeScale => GameClock.Scale;
 
@@ -40,7 +45,15 @@ public class SurvivorNeeds : MonoBehaviour
         else if (hunger > 50f && thirst > 50f && energy > 50f)
             health = Mathf.Min(100f, health + regenPerHour * hours);
 
+        if (GameClock.IsNight && !sheltered)
+            health -= nightExposurePerHour * hours;
+
         CheckDeath();
+    }
+
+    public void Heal(float amount)
+    {
+        if (!IsDead) health = Mathf.Min(100f, health + amount);
     }
 
     public void TakeDamage(float amount)

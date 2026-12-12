@@ -57,15 +57,19 @@ public class RestAction : UtilityAction
         float e = brain.Needs.energy;
         if (e >= 90f) return 0f;
         float nightBonus = brain.IsNight ? 0.3f : 0f;
-        return SurvivorNeeds.Urgency(e) + nightBonus;
+        float homeBonus = brain.Needs.sheltered ? 0.25f : 0f;   // he prefers to sleep indoors
+        return SurvivorNeeds.Urgency(e) + nightBonus + homeBonus;
     }
 
     public override bool Tick(float dt)
     {
         const float EnergyRegenPerHour = 20f;
         float efficiency = 1f + 0.5f * brain.Knowledge.Skill(Name);   // gets better at sleeping
-        brain.Needs.energy = Mathf.Min(100f,
-            brain.Needs.energy + EnergyRegenPerHour * efficiency * dt * brain.Needs.timeScale / 3600f);
+        bool indoors = brain.Needs.sheltered;
+        if (indoors) efficiency *= 1.6f;                               // sleeps faster and better in a house
+        float gameHours = dt * brain.Needs.timeScale / 3600f;
+        brain.Needs.energy = Mathf.Min(100f, brain.Needs.energy + EnergyRegenPerHour * efficiency * gameHours);
+        if (indoors) brain.Needs.Heal(6f * gameHours);                 // and recovers health while he sleeps
 
         if (brain.Needs.energy < 95f) return false;
         brain.Knowledge.Practice(Name);
@@ -143,6 +147,7 @@ public class FightAction : UtilityAction
     {
         var z = brain.NearestThreat();
         if (z == null) return 0f;
+        if (brain.Needs.sheltered) return 0f;                        // safe inside
         var p = brain.Inventory.GetAttackProfile();
         if (!p.canFight) return 0f;                                  // no free hands: can only run
 
@@ -215,6 +220,7 @@ public class FleeAction : UtilityAction
     {
         var z = brain.NearestThreat();
         if (z == null) return 0f;
+        if (brain.Needs.sheltered) return 0f;                        // safe inside
         var inv = brain.Inventory;
 
         // Cornered or exhausted: running is pointless, so he fights (if he can).
@@ -309,12 +315,16 @@ public class GatherWoodAction : UtilityAction
 
     bool Wanted()
     {
-        var camp = brain.NearestStockpile();
-        if (camp == null) return false;                                           // no camp, no reason to collect
         var inv = brain.Inventory;
         if (inv.FreeHandCount == 0) return false;                                 // hands full
-        int onTheWay = camp.Count(ItemType.Wood) + inv.CountOf(ItemDefs.Wood);
-        return onTheWay < camp.woodTarget;                                        // camp still needs wood
+        int carried = inv.CountOf(ItemDefs.Wood);
+
+        var site = BuildSite.Nearest(brain.transform.position, s => s.NeedsWood);
+        if (site != null) return site.WoodStillNeeded > carried;                  // the house needs more than he holds
+
+        var camp = brain.NearestStockpile();
+        if (camp == null) return false;                                           // nowhere to take it
+        return camp.Count(ItemType.Wood) + carried < camp.woodTarget;             // camp still wants wood
     }
 
     public override float Score() => Wanted() && brain.NearestTree() != null ? 0.3f : 0f;
@@ -344,9 +354,10 @@ public class GatherWoodAction : UtilityAction
     }
 }
 
-/// Carries the wood he is holding back to the camp and drops it.
+/// Carries the wood he is holding to the house plan if it needs wood, otherwise to the camp.
 public class DepositAction : UtilityAction
 {
+    BuildSite site;
     Stockpile camp;
     float timer;
 
@@ -356,22 +367,100 @@ public class DepositAction : UtilityAction
     public override float Score()
     {
         if (brain.Inventory.CountOf(ItemDefs.Wood) == 0) return 0f;
-        return brain.NearestStockpile() != null ? 0.45f : 0f;
+        bool hasDestination = BuildSite.Nearest(brain.transform.position, s => s.NeedsWood) != null
+                              || brain.NearestStockpile() != null;
+        return hasDestination ? 0.45f : 0f;
     }
 
-    public override void Enter() { camp = brain.NearestStockpile(); timer = 0f; }
+    public override void Enter()
+    {
+        site = BuildSite.Nearest(brain.transform.position, s => s.NeedsWood);
+        camp = site == null ? brain.NearestStockpile() : null;
+        timer = 0f;
+    }
 
     public override bool Tick(float dt)
     {
-        if (camp == null) return true;
-        if (!brain.MoveToward(camp.transform.position, 1.0f)) return false;
+        Vector2 dest;
+        float stop;
+        if (site != null && site.NeedsWood) { dest = site.transform.position; stop = site.ApproachDistance; }
+        else if (camp != null) { dest = camp.transform.position; stop = 1.0f; }
+        else return true;
 
+        if (!brain.MoveToward(dest, stop)) return false;
         timer += dt;
         if (timer < 0.5f) return false;
 
-        int n = brain.Inventory.RemoveAll(ItemDefs.Wood);
-        camp.Add(ItemType.Wood, n);
+        var inv = brain.Inventory;
+        if (site != null && site.NeedsWood)
+            site.AddWood(inv.RemoveUpTo(ItemDefs.Wood, site.WoodStillNeeded));
+        else if (camp != null)
+            camp.Add(ItemType.Wood, inv.RemoveAll(ItemDefs.Wood));
+
         brain.Knowledge.Practice(Name);
         return true;
+    }
+}
+
+/// Builds the house once all the wood is there. Practiced builders work faster.
+public class BuildAction : UtilityAction
+{
+    BuildSite site;
+
+    public BuildAction(SurvivorBrain b) : base(b) { }
+    public override string Name => "Building";
+
+    public override float Score() =>
+        BuildSite.Nearest(brain.transform.position, s => s.ReadyToBuild) != null ? 0.4f : 0f;
+
+    public override void Enter() { site = BuildSite.Nearest(brain.transform.position, s => s.ReadyToBuild); }
+
+    public override bool Tick(float dt)
+    {
+        if (site == null || !site.ReadyToBuild) return true;
+        if (!brain.MoveToward(site.transform.position, 0.8f)) return false;
+
+        float speed = Mathf.Lerp(0.7f, 1.4f, brain.Knowledge.Skill(Name));
+        site.Work(dt * GameClock.Scale / 3600f * speed);
+
+        if (site.IsBuilt) { brain.Knowledge.Practice(Name); return true; }
+        return false;
+    }
+}
+
+/// At night he goes into the house and stays there until morning. Resting indoors is handled by RestAction.
+/// If the house has a door he walks to it first, then steps inside.
+public class ShelterAction : UtilityAction
+{
+    BuildSite house;
+    bool throughDoor;
+
+    public ShelterAction(SurvivorBrain b) : base(b) { }
+    public override string Name => "Sheltering";
+
+    public override float Score()
+    {
+        if (!GameClock.IsNight) return 0f;
+        return BuildSite.Nearest(brain.transform.position, s => s.IsBuilt) != null ? 0.5f : 0f;
+    }
+
+    public override void Enter()
+    {
+        house = BuildSite.Nearest(brain.transform.position, s => s.IsBuilt);
+        throughDoor = false;
+    }
+
+    public override bool Tick(float dt)
+    {
+        if (house == null || !GameClock.IsNight) return true;           // morning: head back out
+        if (house.Contains(brain.transform.position)) return false;     // inside: stay put
+
+        if (house.door != null && !throughDoor)
+        {
+            if (brain.MoveToward(house.door.position, 0.3f)) throughDoor = true;
+            return false;
+        }
+        brain.MoveToward(house.transform.position, 0.3f);
+        return false;
     }
 }

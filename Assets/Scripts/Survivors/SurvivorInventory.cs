@@ -96,6 +96,23 @@ public class SurvivorInventory : MonoBehaviour
         return n;
     }
 
+    /// Takes up to max of this item out of his hands (then pockets). Returns how many were removed.
+    public int RemoveUpTo(ItemDef d, int max)
+    {
+        int n = 0;
+        for (int i = 0; i < HandCount && n < max; i++)
+            if (hands[i] == d) { hands[i] = null; n++; }
+        for (int i = 0; i < PocketCount && n < max; i++)
+            if (pockets[i] == d)
+            {
+                int take = Mathf.Min(pocketCounts[i], max - n);
+                pocketCounts[i] -= take;
+                n += take;
+                if (pocketCounts[i] == 0) pockets[i] = null;
+            }
+        return n;
+    }
+
     public AttackProfile GetAttackProfile()
     {
         int wh = WeaponHand;

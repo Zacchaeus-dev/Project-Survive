@@ -60,7 +60,9 @@ public class Zombie : MonoBehaviour
             knock = Vector2.MoveTowards(knock, Vector2.zero, knockbackDecay * Time.deltaTime);
         }
 
-        if (target != null && !target.Needs.IsDead)
+        if (target != null && target.Needs.sheltered) chasing = false;   // can't reach him inside a house
+
+        if (target != null && !target.Needs.IsDead && !target.Needs.sheltered)
         {
             float d = Vector2.Distance(transform.position, target.transform.position);
             if (!chasing && d <= senseRadius) chasing = true;
